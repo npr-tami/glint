@@ -1,5 +1,9 @@
 # Changelog
 
+## 26.12.1 · 03/12/2026 16:03
+
+- Added support for GIF wallpapers
+
 ## 26.11.10 · 27/11/2026 14:35
 
 - Added opening zip files packed with LZMA, BZip2, XZ, Zstandard or PPMd

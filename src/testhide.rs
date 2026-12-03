@@ -15,7 +15,7 @@ use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CLOAK};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, RegisterWindowMessageW, SetWindowsHookExW, CBT_CREATEWNDW, CWPRETSTRUCT, HCBT_CREATEWND, SetForegroundWindow, WH_CALLWNDPROC, WH_CALLWNDPROCRET, WH_CBT, CWPSTRUCT, WINDOWPOS, WM_WINDOWPOSCHANGING, SWP_NOACTIVATE, WM_CREATE,
-    WM_SHOWWINDOW, WS_CHILD, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, GetWindowLongW, GWL_STYLE,
+    WM_SHOWWINDOW, SHOW_WINDOW_CMD, SW_HIDE, SW_MINIMIZE, SW_RESTORE, SW_SHOWMINIMIZED, SW_SHOWMINNOACTIVE, SW_SHOWNA, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, WS_CHILD, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, GetWindowLongW, GWL_STYLE,
 };
 
 /// A window a test driver asked a picture of (0: none). See `take`.
@@ -61,6 +61,23 @@ pub fn start() {
         let _ = SetWindowsHookExW(WH_CALLWNDPROCRET, Some(made), None, GetCurrentThreadId());
         let _ = SetWindowsHookExW(WH_CALLWNDPROC, Some(placing), None, GetCurrentThreadId());
     }
+}
+
+/// How to show a window (ShowWindow): as asked, except in a test copy run hidden, where showing
+/// never activates it. Showing a window normally makes it the active one - and with it the
+/// foreground window, which takes the person's keyboard (found on 2 Dec 2026: SWP_NOACTIVATE in
+/// `placing` doesn't stop ShowWindow's own activation).
+pub fn show(cmd: SHOW_WINDOW_CMD) -> SHOW_WINDOW_CMD {
+    if !on() || cmd == SW_HIDE || cmd == SW_SHOWMINNOACTIVE || cmd == SW_SHOWNA || cmd == SW_SHOWNOACTIVATE {
+        return cmd;
+    }
+    if cmd == SW_MINIMIZE || cmd == SW_SHOWMINIMIZED {
+        return SW_SHOWMINNOACTIVE;
+    }
+    if cmd == SW_RESTORE || cmd == SW_SHOWNORMAL {
+        return SW_SHOWNOACTIVATE;
+    }
+    SW_SHOWNA
 }
 
 /// SetForegroundWindow, except in a test copy run hidden: there nothing of Glint's comes to the

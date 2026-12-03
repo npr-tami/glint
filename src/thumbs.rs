@@ -812,7 +812,7 @@ pub fn shrink(wic: &IWICImagingFactory, p: &Pixels, px: u32) -> Option<Pixels> {
 ///
 /// # Safety
 /// `src` must be a live WIC source of that size and format.
-unsafe fn copy_out(src: &IWICBitmapSource, w: u32, h: u32) -> Option<Pixels> {
+pub(crate) unsafe fn copy_out(src: &IWICBitmapSource, w: u32, h: u32) -> Option<Pixels> {
     let stride = w.checked_mul(4)?;
     let len = stride as usize * h as usize;
     let mut buf: Vec<u8> = Vec::new();
@@ -1144,7 +1144,8 @@ pub fn wallpaper(path: &str, blur: u32, tiled: bool, fit: Option<WallFit>) -> Op
         };
         if read == path && *read_blur == blur && good {
             if covers(*read_need, need) {
-                return picture.clone();
+                // An animated GIF: the frame for now (the first, still one until the next is read).
+                return crate::wallgif::frame().or_else(|| picture.clone());
             }
             // Needed bigger now (a bigger screen): this one shows until that's read.
             meanwhile = picture.clone();
@@ -1171,7 +1172,9 @@ pub fn wallpaper(path: &str, blur: u32, tiled: bool, fit: Option<WallFit>) -> Op
 /// the renderer's copy of it goes at its next frame. Asking for it again reads it again.
 pub fn forget_wallpaper() {
     let mut w = WALL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    w.read = None;
+    if w.read.take().is_some() {
+        crate::wallgif::stop();
+    }
     // (One being read now is thrown away when it's done: see `read_wallpapers`.)
     w.asked.clear();
 }
@@ -1249,13 +1252,22 @@ fn read_wallpapers(shared: &Shared) {
             }
             (w.asked.clone(), w.asked_blur, w.asked_need)
         };
-        let picture = wic.as_ref().and_then(|wic| read_wallpaper(wic, &path, blur, need));
+        let read = wic.as_ref().and_then(|wic| read_wallpaper(wic, &path, blur, need));
+        let (picture, moving) = match read {
+            Some((p, m)) => (Some(p), m),
+            None => (None, None),
+        };
         {
             let mut w = WALL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             // Nothing asked any more: it was let go of meanwhile (`forget_wallpaper`).
             if !w.asked.is_empty() {
                 if w.asked == path && w.asked_blur == blur && w.asked_need == need {
                     w.asked.clear();
+                }
+                // An animated GIF plays from its still first frame; anything else stops one.
+                match (&picture, moving) {
+                    (Some(p), Some(radius)) => crate::wallgif::start(&path, (p.width(), p.height()), radius, blur.wrap, need.is_some(), shared.hwnd.load(Ordering::SeqCst)),
+                    _ => crate::wallgif::stop(),
                 }
                 w.read = Some((path, blur, need, picture, Instant::now()));
             }
@@ -1264,8 +1276,9 @@ fn read_wallpapers(shared: &Shared) {
     }
 }
 
-/// Reads one wallpaper (see [`wallpaper`]): None when it can't be read, or is too big.
-fn read_wallpaper(wic: &IWICImagingFactory, path: &str, blur: Blur, need: Need) -> Option<Arc<Picture>> {
+/// Reads one wallpaper (see [`wallpaper`]): None when it can't be read, or is too big. With it,
+/// for an animated GIF small enough to play (wallgif.rs), the blur in the picture's own pixels.
+fn read_wallpaper(wic: &IWICImagingFactory, path: &str, blur: Blur, need: Need) -> Option<(Arc<Picture>, Option<usize>)> {
     // Its size first, from the header: a picture too big isn't decoded at all. A photo stored on
     // its side (a phone's) is turned the right way up, as Windows shows it.
     let (size, orientation) = picture_header(wic, path).filter(|&((w, h), _)| u64::from(w) * u64::from(h) <= WALL_MOST)?;
@@ -1277,7 +1290,8 @@ fn read_wallpaper(wic: &IWICImagingFactory, path: &str, blur: Blur, need: Need) 
     let (w, h) = if (d.width > d.height) == (w > h) { (w, h) } else { (h, w) };
     let radius = blur_at(blur.radius, d.width, fitted_width(w, h));
     blur_pixels(&mut d.pixels, d.width as usize, d.height as usize, radius, blur.wrap);
-    Picture::new(d.width, d.height, d.pixels, false)
+    let moving = crate::wallgif::gif_frames(wic, path).is_some_and(|n| n > 1) && u64::from(w) * u64::from(h) <= crate::wallgif::MAX_CANVAS;
+    Some((Picture::new(d.width, d.height, d.pixels, false)?, moving.then_some(radius)))
 }
 
 /// How wide a `w` x `h` picture is as a sharp wallpaper: shrunk to fit WALL_SIDE and WALL_PIXELS,
@@ -1666,7 +1680,7 @@ mod tests {
         let Some(d) = decode(&wic, &path, 64, 64 * 64, FILE_ORIENTATION) else {
             // (Wine's WIC can't turn pictures: the wallpaper then shows as stored, not at all.)
             eprintln!("this WIC can't turn a picture");
-            let pic = read_wallpaper(&wic, &path, Blur { radius: 2, wrap: false }, Some((1920, 1080))).expect("shown as stored");
+            let pic = read_wallpaper(&wic, &path, Blur { radius: 2, wrap: false }, Some((1920, 1080))).expect("shown as stored").0;
             assert_eq!((pic.width(), pic.height()), (4, 2));
             let _ = std::fs::remove_dir_all(&dir);
             return;
@@ -1676,11 +1690,11 @@ mod tests {
         assert_eq!(rgb_at(&d.pixels, 2, 1, 0), (255, 0, 0));
         assert_eq!(rgb_at(&d.pixels, 2, 0, 0), (0, 0, 255));
         // As a wallpaper, sharp and blurred.
-        let pic = read_wallpaper(&wic, &path, Blur { radius: 0, wrap: false }, None).expect("a wallpaper");
+        let pic = read_wallpaper(&wic, &path, Blur { radius: 0, wrap: false }, None).expect("a wallpaper").0;
         assert_eq!((pic.width(), pic.height()), (2, 4));
         let px = pic.take_pixels().unwrap();
         assert_eq!(rgb_at(&px, 2, 1, 0), (255, 0, 0));
-        let blurred = read_wallpaper(&wic, &path, Blur { radius: 3, wrap: false }, Some((1920, 1080))).expect("blurred");
+        let blurred = read_wallpaper(&wic, &path, Blur { radius: 3, wrap: false }, Some((1920, 1080))).expect("blurred").0;
         assert_eq!((blurred.width(), blurred.height()), (2, 4));
         // As a thumbnail made with WIC (where Windows has none).
         let thumb = decode(&wic, &path, 256, 256 * 256, FILE_ORIENTATION).unwrap();

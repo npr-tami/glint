@@ -55,7 +55,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_XBUTTONUP, WNDCLASSEXW, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
 };
 // Remembering the window (settings.rs) and submenus.
-use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, IsIconic, SIZE_MAXIMIZED, WM_ENDSESSION, WM_MOVE, WM_SETTINGCHANGE};
+use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, IsIconic, SIZE_MAXIMIZED, WM_ACTIVATEAPP, WM_ENDSESSION, WM_MOVE, WM_SETTINGCHANGE};
 use windows::Win32::UI::WindowsAndMessaging::{GetWindowPlacement, DBT_DEVICEQUERYREMOVE, WINDOWPLACEMENT};
 
 use windows::Win32::System::DataExchange::{AddClipboardFormatListener, RemoveClipboardFormatListener};
@@ -130,6 +130,8 @@ const SPLIT_STRIP_H: f32 = 24.0;
 /// The timer that saves the settings a moment after something worth remembering changed (a tab,
 /// a choice, the window's place), so a burst of changes is one write.
 const SAVE_TIMER: usize = 4;
+/// The timer that paints the next frame of a wallpaper that is an animated GIF (wallgif.rs).
+const WALL_TIMER: usize = 5;
 const SAVE_DELAY_MS: u32 = 1500;
 /// When the window closes (or Windows shuts down), the settings are written before Glint ends -
 /// waiting at most this long for a slow disk.
@@ -489,7 +491,7 @@ pub fn create(app: AppState, options: Options) -> Result<HWND> {
         frame::cloak(hwnd, true);
         // Maximised last time: made at its normal place first (so un-maximising goes back there),
         // then maximised on that screen.
-        let _ = ShowWindow(hwnd, if maximized { SW_MAXIMIZE } else { SW_SHOW });
+        let _ = ShowWindow(hwnd, crate::testhide::show(if maximized { SW_MAXIMIZE } else { SW_SHOW }));
         let _ = RedrawWindow(Some(hwnd), None, None, RDW_INVALIDATE | windows::Win32::Graphics::Gdi::RDW_UPDATENOW);
         frame::cloak(hwnd, false);
         let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut Window;
@@ -761,7 +763,7 @@ fn run_deferred(hwnd: HWND, ptr: *mut Window) {
                 Deferred::FilesMenu(part, menu, built) => run_files_menu(hwnd, ptr, part, menu, built),
                 // SAFETY: window operations on our own window, no borrow held.
                 Deferred::Show(cmd) => unsafe {
-                    let _ = ShowWindow(hwnd, cmd);
+                    let _ = ShowWindow(hwnd, crate::testhide::show(cmd));
                 },
                 Deferred::Place(r) => unsafe {
                     let _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
@@ -844,10 +846,10 @@ fn bring_to_front(hwnd: HWND, ptr: *mut Window) {
                 onto_a_screen(hwnd);
             }
             frame::cloak(hwnd, true);
-            let _ = ShowWindow(hwnd, if maximize { SW_MAXIMIZE } else { SW_SHOW });
+            let _ = ShowWindow(hwnd, crate::testhide::show(if maximize { SW_MAXIMIZE } else { SW_SHOW }));
             // Minimised before it was closed (from the taskbar, say): it comes back restored.
             if IsIconic(hwnd).as_bool() {
-                let _ = ShowWindow(hwnd, SW_RESTORE);
+                let _ = ShowWindow(hwnd, crate::testhide::show(SW_RESTORE));
             }
             if still_alive(hwnd, ptr) {
                 let _ = RedrawWindow(Some(hwnd), None, None, RDW_INVALIDATE | windows::Win32::Graphics::Gdi::RDW_UPDATENOW);
@@ -858,7 +860,7 @@ fn bring_to_front(hwnd: HWND, ptr: *mut Window) {
                 let _ = InvalidateRect(Some(hwnd), None, false);
             }
         } else if IsIconic(hwnd).as_bool() {
-            let _ = ShowWindow(hwnd, SW_RESTORE);
+            let _ = ShowWindow(hwnd, crate::testhide::show(SW_RESTORE));
         }
         let front = crate::testhide::front(hwnd).as_bool();
         log::line(&format!("brought to the front (visible: {}, in front: {front})", IsWindowVisible(hwnd).as_bool()));
@@ -2274,6 +2276,14 @@ impl Window {
                 SetTimer(Some(self.hwnd), NOTE_TIMER, left.as_millis() as u32 + 30, None);
             }
         }
+        // An animated GIF wallpaper: paint again for its next frame - only while Glint is in front
+        // (wallgif.rs pauses it otherwise) and this window isn't minimised.
+        // SAFETY: a query and a timer on our own window; setting the timer again just moves it.
+        unsafe {
+            if let Some(ms) = crate::wallgif::wake_in().filter(|_| !IsIconic(self.hwnd).as_bool()) {
+                SetTimer(Some(self.hwnd), WALL_TIMER, ms, None);
+            }
+        }
         if let Some(left) = self.app.tab().waiting_long_in().filter(|d| !d.is_zero()) {
             // A folder on its way: paint again when the list should switch to "Loading…".
             // SAFETY: as above.
@@ -2996,8 +3006,15 @@ impl Window {
                 self.save_before_exit();
                 Some(LRESULT(0))
             }
-            WM_TIMER if matches!(wparam.0, NOTE_TIMER | LOADING_TIMER | RETRY_TIMER) => {
-                // All three are one-off: paint again now.
+            // Glint came to the front or went behind another app: an animated GIF wallpaper plays
+            // or pauses.
+            WM_ACTIVATEAPP => {
+                crate::wallgif::set_playing(wparam.0 != 0);
+                self.invalidate();
+                None
+            }
+            WM_TIMER if matches!(wparam.0, NOTE_TIMER | LOADING_TIMER | RETRY_TIMER | WALL_TIMER) => {
+                // All four are one-off: paint again now.
                 // SAFETY: stops our own timer.
                 unsafe {
                     let _ = KillTimer(Some(self.hwnd), wparam.0);

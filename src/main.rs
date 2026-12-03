@@ -120,6 +120,7 @@ mod update;
 mod updatewin;
 // Where the file list puts its items in each view (details, list, icons, tree).
 mod video;
+mod wallgif;
 mod views;
 mod watch;
 mod window;

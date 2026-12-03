@@ -4143,8 +4143,39 @@ logo-style: box
         }
     }
 
+    /// The zip tests take turns: one checks that no temporary folder of this process is left.
+    static ZIP_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn a_skin_with_a_gif_wallpaper_exports_and_imports_with_it() {
+        let _turn = ZIP_TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (_base, skins, from) = import_test("gif zip");
+        // A big animated GIF next to the skin (11 MB, as a real one can be).
+        let dir = from.join("Party");
+        std::fs::create_dir_all(&dir).unwrap();
+        let gif: Vec<u8> = (0..11 * 1024 * 1024).map(|i| (i % 251) as u8).collect();
+        std::fs::write(dir.join("dance.gif"), &gif).unwrap();
+        let text = "name: Party
+dark: true
+wallpaper: dance.gif
+";
+        let zip = from.join("Party.zip");
+        assert_eq!(pack_skin(&zip, text, "Party", Some(&dir), &skins).unwrap().as_deref(), Some(""));
+        let mut z = zip::ZipArchive::new(std::fs::File::open(&zip).unwrap()).unwrap();
+        let mut names: Vec<String> = (0..z.len()).map(|i| z.by_index(i).unwrap().name().unwrap().to_string()).collect();
+        names.sort();
+        assert_eq!(names, ["Party/Party.glint", "Party/dance.gif"]);
+        let mut lib = library_of(&skins);
+        let (id, said, problem) = import(&mut lib, &zip, &skins);
+        assert!(!problem, "{said}");
+        assert_eq!(files_in(&skins.join("Party")), ["Party.glint", "dance.gif"]);
+        assert_eq!(value_in(&lib.find(&id).unwrap().text, "wallpaper").as_deref(), Some("dance.gif"));
+        assert_eq!(std::fs::read(skins.join("Party").join("dance.gif")).unwrap(), gif, "the whole GIF, every frame");
+    }
+
     #[test]
     fn a_skin_with_a_wallpaper_anywhere_exports_as_a_zip_that_imports_ready() {
+        let _turn = ZIP_TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let (base, skins, from) = import_test("zip");
         // The picture is somewhere else entirely (a full path), not next to the skin.
         let pics = base.join("Pictures");
