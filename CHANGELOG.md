@@ -1,5 +1,10 @@
 # Changelog
 
+## 26.12.2 · 04/12/2026 09:04
+
+- Added font preview when selecting fonts
+- Removed Zip icon style setting
+
 ## 26.12.1 · 03/12/2026 16:03
 
 - Added support for GIF wallpapers

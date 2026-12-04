@@ -54,7 +54,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::folder::{self, wide};
 use crate::registry::{self, Places};
-use crate::settings::{Settings, ZipIcon};
+use crate::settings::Settings;
 use crate::shell::{self, Owner};
 use crate::{log, tray, winekey};
 
@@ -577,7 +577,7 @@ pub fn quit_hidden_main_too() {
 
 /// At the main Glint's start: Win+E is caught while Glint runs (if "Win+E opens Glint" is on), and
 /// what points at a glint.exe that was moved is repaired (on a thread of its own).
-pub fn main_started(zip_icon: ZipIcon, win_e_after_quit: bool) {
+pub fn main_started(win_e_after_quit: bool) {
     let Some(exe) = registry::this_exe() else { return };
     let Some(door) = door() else { return };
     if registry::win_e_on(&Places::current(), &exe) {
@@ -589,11 +589,11 @@ pub fn main_started(zip_icon: ZipIcon, win_e_after_quit: bool) {
     }
     // Looking at the old place may wait on a network drive, so not on this thread. Win+E is looked
     // at again afterwards: a repaired registry may point at this glint.exe now. Zip and 7z files that
-    // open in Glint get the icon "Zip icon" says, pointing at this glint.exe.
+    // open in Glint get Windows' own zip icon.
     let door = door.0 as isize;
     shell::background("repair registry", move || {
         registry::repair_if_moved(&Places::current(), &exe);
-        sync_zip_icon(zip_icon);
+        sync_zip_icon();
         // "Temp Win+E Fix": the catcher runs when it should (it may have been ended, or this is the
         // first start since the setting was switched on).
         crate::catcher::sync(crate::catcher::wanted(win_e_after_quit));
@@ -683,24 +683,18 @@ pub fn apply_start_with_windows(settings: &mut Settings, on: bool) -> Result<(),
     Ok(())
 }
 
-/// "Zip icon" ("ZipIcon"): what zip and 7z files that open in this glint.exe look like in Windows
-/// (registry.rs), and in Glint's own lists, right away (icons.rs). Ok(false) when neither type opens
-/// in Glint yet: the icon shows once one does.
-pub fn apply_zip_icon(icon: ZipIcon) -> Result<bool, String> {
+/// Zip and 7z files that open in this glint.exe show Windows' own zip icon (registry.rs), in
+/// Windows and in Glint's lists (at start, and when an archive is opened from outside, which may be
+/// the first time it opens in Glint). A refusal goes to the error log.
+pub fn sync_zip_icon() {
     if testing_without_registry() {
-        return Ok(true);
+        return;
     }
-    let exe = registry::this_exe().ok_or("Failed to find Glint.exe")?;
-    let shows = registry::sync_archive_icon(&Places::current(), &exe, icon)?;
-    crate::icons::set_archive_icon(&shows.types, shows.icon);
-    Ok(!shows.types.is_empty())
-}
-
-/// The zip and 7z icon brought in step with the setting (at start, and when an archive is opened
-/// from outside, which may be the first time it opens in Glint). A refusal goes to the error log.
-pub fn sync_zip_icon(icon: ZipIcon) {
-    if let Err(e) = apply_zip_icon(icon) {
-        log::error(&e);
+    let Some(exe) = registry::this_exe() else { return };
+    match registry::sync_archive_icon(&Places::current(), &exe) {
+        Ok(true) => crate::icons::archive_icons_changed(),
+        Ok(false) => {}
+        Err(e) => log::error(&e),
     }
 }
 

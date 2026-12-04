@@ -3383,18 +3383,13 @@ fn skin_tile(r: &mut Renderer, theme: &Theme, rect: Rect, name: &str, colours: O
     }
 }
 
-/// The little picture beside a choice in a drop-down: the Logo list shows each logo, the Zip icon
-/// list each icon (glint.exe's own, by their numbers in res/glint.rc).
+/// The little picture beside a choice in a drop-down: the Logo list shows each logo.
 fn choice_picture(key: &str, value: pages::Val, theme: &crate::theme::Theme) -> Option<MenuPicture> {
     let pages::Val::S(v) = value else { return None };
     match (key, v) {
         ("Logo", "box") => Some(MenuPicture::Box(theme.logo_paint.base())),
         ("Logo", "chrome") => Some(MenuPicture::Wordmark { caps: false, dark: theme.dark }),
         ("Logo", "caps") => Some(MenuPicture::Wordmark { caps: true, dark: theme.dark }),
-        ("ZipIcon", "label") => Some(MenuPicture::Icon(2)),
-        ("ZipIcon", "folder") => Some(MenuPicture::Icon(4)),
-        ("ZipIcon", "page") => Some(MenuPicture::Icon(5)),
-        ("ZipIcon", "glint") => Some(MenuPicture::Icon(1)),
         _ => None,
     }
 }
@@ -3450,17 +3445,15 @@ mod tests {
     }
 
     #[test]
-    fn logo_and_zip_icon_choices_have_their_pictures() {
+    fn logo_choices_have_their_pictures() {
         use pages::Val::{B, S};
         let theme = crate::theme::Theme::dark();
         for v in ["box", "chrome", "caps"] {
             assert!(choice_picture("Logo", S(v), &theme).is_some(), "{v}");
         }
         assert_eq!(choice_picture("Logo", S("none"), &theme), None);
-        assert_eq!(choice_picture("ZipIcon", S("label"), &theme), Some(MenuPicture::Icon(2)));
-        assert_eq!(choice_picture("ZipIcon", S("glint"), &theme), Some(MenuPicture::Icon(1)));
         assert_eq!(choice_picture("Skin", S("nvidia"), &theme), None);
-        assert_eq!(choice_picture("ZipIcon", B(true), &theme), None);
+        assert_eq!(choice_picture("Logo", B(true), &theme), None);
     }
 
     #[test]

@@ -19,11 +19,13 @@
 //! **Start with Windows** is the "Glint" value of `...\CurrentVersion\Run`:
 //! `"glint.exe" --background`.
 //!
-//! **The zip and 7z icon** (Settings > Appearance > Zip icon): Windows shows a file with the icon of
-//! the app that opens it. "Open with > Always" on glint.exe makes that `Applications\glint.exe`
-//! (Windows' own key, named after the exe's file name), so its DefaultIcon - pointed at one of the
-//! icons in glint.exe (res/glint.rc), and marked with "GlintOwned" - is what those files show.
-//! `sync_archive_icon` keeps it in step: set while zip or 7z files open in Glint, gone otherwise.
+//! **The zip and 7z icon**: Windows shows a file with the icon of the app that opens it. "Open with >
+//! Always" on glint.exe makes that `Applications\glint.exe` (Windows' own key, named after the exe's
+//! file name), so without a DefaultIcon there zip files would show Glint's star. Glint gives it
+//! Windows' own zip icon (the one zipfldr.dll shows), marked with "GlintOwned", so they look like zip
+//! files anywhere else. `sync_archive_icon` keeps it in step: set while zip or 7z files open in Glint,
+//! gone otherwise. (Before 26.12 a setting picked one of Glint's own icons here; those are
+//! replaced by Windows' one at the next start.)
 //! Which app a type opens in is under `...\Explorer\FileExts\.zip`: newer Windows 11 keeps it in
 //! `UserChoiceLatest\ProgId`, which wins over the older `UserChoice` when both are there.
 //!
@@ -44,7 +46,6 @@ use windows::Win32::Storage::FileSystem::{GetDriveTypeW, GetLongPathNameW};
 use windows::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
 
 use crate::folder::wide;
-use crate::settings::ZipIcon;
 
 /// The verb Glint adds to folders and drives.
 const VERB: &str = "glint";
@@ -553,13 +554,11 @@ pub fn restore_explorer(places: &Places, exe: &str) -> Result<(), String> {
 /// The file types whose icon Glint sets while they open in it.
 const ARCHIVES: [&str; 2] = [".zip", ".7z"];
 
-/// The icons in glint.exe zip and 7z files can show, by their numbers in res/glint.rc. The first is
-/// Glint's own, which Windows shows when there's no DefaultIcon.
-const ICON_GLINT: u32 = 1;
-const ICON_LABEL: u32 = 2;
-const ICON_LABEL_7Z: u32 = 3;
-const ICON_FOLDER: u32 = 4;
-const ICON_PAGE: u32 = 5;
+/// Windows' own zip icon (what Compressed Folders show), for zip and 7z files that open in Glint.
+fn windows_zip_icon() -> String {
+    let root = std::env::var("SystemRoot").ok().filter(|r| !r.is_empty()).unwrap_or_else(|| r"C:\Windows".into());
+    format!(r"{root}\System32\zipfldr.dll,0")
+}
 
 /// The app the user picked for a file type (".zip") with "Open with > Always": its ProgId. Newer
 /// Windows 11 writes `UserChoiceLatest\ProgId`, which wins over the older `UserChoice` (often left
@@ -576,53 +575,26 @@ pub fn archives_in_glint(places: &Places, exe: &str) -> Vec<&'static str> {
     ARCHIVES.into_iter().filter(|ext| chosen_app(places, ext).is_some_and(|p| p.eq_ignore_ascii_case(&ours))).collect()
 }
 
-/// The icon in glint.exe that zip and 7z files opening in it show for `icon`: one for both types
-/// (they share the app's key), so the red label says 7Z only when 7z files are the only ones.
-fn archive_icon(icon: ZipIcon, types: &[&str]) -> u32 {
-    match icon {
-        ZipIcon::Label if types == [".7z"] => ICON_LABEL_7Z,
-        ZipIcon::Label => ICON_LABEL,
-        ZipIcon::Folder => ICON_FOLDER,
-        ZipIcon::Page => ICON_PAGE,
-        ZipIcon::Glint => ICON_GLINT,
-    }
-}
-
-/// What zip and 7z files that open in this glint.exe look like, after [`sync_archive_icon`].
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ArchiveIcon {
-    /// The types that open in this glint.exe (".zip", ".7z").
-    pub types: Vec<&'static str>,
-    /// The icon in glint.exe they show, by its number in res/glint.rc (1 is Glint's own). None when
-    /// it isn't Glint's doing: a DefaultIcon that isn't Glint's, or a glint.exe that may soon be gone
-    /// (which writes nothing).
-    pub icon: Option<u32>,
-}
-
-/// Makes zip and 7z files that open in this glint.exe show `icon` (Settings > Appearance > Zip
-/// icon), or Glint's own icon again: the DefaultIcon of `Applications\glint.exe`. Nothing is
-/// written while neither type opens in Glint (a DefaultIcon of Glint's from before goes), nor from
-/// a glint.exe that may soon be gone (`risky_place`); a DefaultIcon that isn't Glint's is left
-/// alone. Explorer is told when something changed. Returns what the files look like now.
-pub fn sync_archive_icon(places: &Places, exe: &str, icon: ZipIcon) -> Result<ArchiveIcon, String> {
+/// Makes zip and 7z files that open in this glint.exe show Windows' own zip icon: the DefaultIcon
+/// of `Applications\glint.exe`. Nothing is written while neither type opens in Glint (a DefaultIcon
+/// of Glint's from before goes), nor from a glint.exe that may soon be gone (`risky_place`); a
+/// DefaultIcon that isn't Glint's is left alone. Explorer is told when something changed. Returns
+/// whether something changed.
+pub fn sync_archive_icon(places: &Places, exe: &str) -> Result<bool, String> {
     let types = archives_in_glint(places, exe);
-    let Some(name) = std::path::Path::new(exe).file_name().map(|n| n.to_string_lossy().into_owned()) else { return Ok(ArchiveIcon::default()) };
+    let Some(name) = std::path::Path::new(exe).file_name().map(|n| n.to_string_lossy().into_owned()) else { return Ok(false) };
     if risky_place(exe).is_some() {
-        return Ok(ArchiveIcon { types, icon: None });
+        return Ok(false);
     }
     let app = format!(r"{}\Applications\{name}", places.classes);
     let path = format!(r"{app}\DefaultIcon");
     let (ours, now) = match Key::open(&path, false) {
-        Some(k) if !k.has(MARKER) => return Ok(ArchiveIcon { types, icon: None }),
+        Some(k) if !k.has(MARKER) => return Ok(false),
         Some(k) => (true, k.string("")),
         None => (false, None),
     };
-    let id = archive_icon(icon, &types);
-    // (Glint's own icon needs no DefaultIcon.)
-    let want = (!types.is_empty() && id != ICON_GLINT).then(|| format!("{exe},-{id}"));
-    let shows = ArchiveIcon { icon: (!types.is_empty()).then_some(id), types };
-    match want {
-        Some(want) if now.as_deref() == Some(want.as_str()) => return Ok(shows),
+    match (!types.is_empty()).then(windows_zip_icon) {
+        Some(want) if now.as_deref() == Some(want.as_str()) => return Ok(false),
         Some(want) => {
             let key = Key::create(&path)?;
             key.set_string("", &want, &path)?;
@@ -636,10 +608,10 @@ pub fn sync_archive_icon(places: &Places, exe: &str, icon: ZipIcon) -> Result<Ar
             // DefaultIcon was all there was.
             delete_empty_keys(&app, &format!(r"{}\Applications", places.classes));
         }
-        None => return Ok(shows),
+        None => return Ok(false),
     }
     notify_shell(places);
-    Ok(shows)
+    Ok(true)
 }
 
 /// glint.exe was moved (or copied elsewhere and the old copy deleted): what points at the old place,
@@ -826,54 +798,61 @@ mod tests {
         Key::create(&format!(r"{}\FileExts\{ext}\UserChoiceLatest\ProgId", t.0)).unwrap().set_string("ProgId", prog_id, "").unwrap();
     }
 
-    fn shows(types: &[&'static str], icon: u32) -> Result<ArchiveIcon, String> {
-        Ok(ArchiveIcon { types: types.to_vec(), icon: Some(icon) })
-    }
-
     fn default_icon(t: &TestRoot) -> Option<String> {
         t.key(r"Classes\Applications\glint.exe\DefaultIcon").and_then(|k| k.string(""))
     }
 
     #[test]
-    fn zip_and_7z_files_opening_in_glint_get_the_chosen_icon() {
+    fn zip_and_7z_files_opening_in_glint_show_windows_zip_icon() {
         let t = TestRoot::new("zipicon");
         let p = &t.1;
+        let windows = Some(windows_zip_icon());
+        assert!(windows.as_deref().is_some_and(|w| w.to_lowercase().ends_with(r"\system32\zipfldr.dll,0")));
         // Nothing opens in Glint: nothing is written.
-        assert_eq!(sync_archive_icon(p, EXE, ZipIcon::Label), Ok(ArchiveIcon::default()));
+        assert_eq!(sync_archive_icon(p, EXE), Ok(false));
         assert!(t.key(r"Classes\Applications").is_none());
         // Another app opens zip files: still nothing.
         open_with_glint(&t, ".zip", "WinRAR.ZIP");
-        assert_eq!(sync_archive_icon(p, EXE, ZipIcon::Label), Ok(ArchiveIcon::default()));
-        // 7z files open in Glint (any capitals): the red label saying 7Z.
+        assert_eq!(sync_archive_icon(p, EXE), Ok(false));
+        // 7z files open in Glint (any capitals): Windows' zip icon.
         open_with_glint(&t, ".7z", r"Applications\Glint.exe");
         assert_eq!(archives_in_glint(p, EXE), [".7z"]);
-        assert_eq!(sync_archive_icon(p, EXE, ZipIcon::Label), shows(&[".7z"], 3));
-        assert_eq!(default_icon(&t).as_deref(), Some(r"C:\Tools\Glint\glint.exe,-3"));
-        // And zip files too: the label says ZIP (one icon for both).
+        assert_eq!(sync_archive_icon(p, EXE), Ok(true));
+        assert_eq!(default_icon(&t), windows);
+        // And zip files too: the same icon, nothing more to write.
         open_with_glint(&t, ".zip", r"Applications\glint.exe");
-        assert_eq!(sync_archive_icon(p, EXE, ZipIcon::Label), shows(&[".zip", ".7z"], 2));
-        assert_eq!(default_icon(&t).as_deref(), Some(r"C:\Tools\Glint\glint.exe,-2"));
-        assert_eq!(sync_archive_icon(p, EXE, ZipIcon::Page), shows(&[".zip", ".7z"], 5));
-        assert_eq!(default_icon(&t).as_deref(), Some(r"C:\Tools\Glint\glint.exe,-5"));
-        // A glint.exe elsewhere points it at itself (the icons are in every glint.exe).
-        // (On the temp folder's drive: a USB stick's D: is refused, as it should be.)
-        let drive: String = std::env::temp_dir().to_string_lossy().chars().take(2).collect();
-        let elsewhere = format!(r"{drive}\Glint elsewhere\glint.exe");
-        sync_archive_icon(p, &elsewhere, ZipIcon::Folder).unwrap();
-        assert_eq!(default_icon(&t), Some(format!("{elsewhere},-4")));
-        // Glint's own icon: Glint's DefaultIcon goes, and the key Glint made with it.
-        assert_eq!(sync_archive_icon(p, EXE, ZipIcon::Glint), shows(&[".zip", ".7z"], 1));
-        assert!(t.key(r"Classes\Applications\glint.exe").is_none());
-        // Back to the label, then zip and 7z go to another app: the DefaultIcon goes, while the key
-        // Windows made (its open command) stays.
+        assert_eq!(sync_archive_icon(p, EXE), Ok(false));
+        assert_eq!(default_icon(&t), windows);
+        // Zip and 7z go to another app: the DefaultIcon goes, while the key Windows made (its open
+        // command) stays.
         Key::create(&format!(r"{}\Classes\Applications\glint.exe\shell\open\command", t.0)).unwrap().set_string("", r#""C:\Tools\Glint\glint.exe" "%1""#, "").unwrap();
-        sync_archive_icon(p, EXE, ZipIcon::Label).unwrap();
-        assert!(default_icon(&t).is_some());
         open_with_glint(&t, ".zip", "CompressedFolder");
         open_with_glint(&t, ".7z", "7-Zip.7z");
-        assert_eq!(sync_archive_icon(p, EXE, ZipIcon::Label), Ok(ArchiveIcon::default()));
+        assert_eq!(sync_archive_icon(p, EXE), Ok(true));
         assert!(t.key(r"Classes\Applications\glint.exe\DefaultIcon").is_none());
         assert!(t.key(r"Classes\Applications\glint.exe\shell\open\command").is_some());
+        // Without that key, Glint's DefaultIcon was all there was: the key goes too.
+        let t2 = TestRoot::new("zipicon-alone");
+        open_with_glint(&t2, ".zip", r"Applications\glint.exe");
+        sync_archive_icon(&t2.1, EXE).unwrap();
+        open_with_glint(&t2, ".zip", "CompressedFolder");
+        sync_archive_icon(&t2.1, EXE).unwrap();
+        assert!(t2.key(r"Classes\Applications\glint.exe").is_none());
+    }
+
+    #[test]
+    fn glints_old_zip_icons_are_replaced_by_windows_one() {
+        // Before 26.12 a setting pointed it at one of Glint's own icons (the red label, -2).
+        let t = TestRoot::new("zipicon-old");
+        let p = &t.1;
+        open_with_latest(&t, ".zip", r"Applications\glint.exe");
+        let key = Key::create(&format!(r"{}\Classes\Applications\glint.exe\DefaultIcon", t.0)).unwrap();
+        key.set_string("", r"C:\Old place\glint.exe,-2", "").unwrap();
+        key.set_dword(MARKER, 1, "").unwrap();
+        assert_eq!(sync_archive_icon(p, EXE), Ok(true));
+        assert_eq!(default_icon(&t), Some(windows_zip_icon()));
+        // The next start changes nothing.
+        assert_eq!(sync_archive_icon(p, EXE), Ok(false));
     }
 
     #[test]
@@ -882,15 +861,13 @@ mod tests {
         let p = &t.1;
         open_with_glint(&t, ".zip", r"Applications\glint.exe");
         Key::create(&format!(r"{}\Classes\Applications\glint.exe\DefaultIcon", t.0)).unwrap().set_string("", r"C:\Mine\zip.ico,0", "").unwrap();
-        assert_eq!(sync_archive_icon(p, EXE, ZipIcon::Folder), Ok(ArchiveIcon { types: vec![".zip"], icon: None }));
+        assert_eq!(sync_archive_icon(p, EXE), Ok(false));
         assert_eq!(default_icon(&t).as_deref(), Some(r"C:\Mine\zip.ico,0"));
-        sync_archive_icon(p, EXE, ZipIcon::Glint).unwrap();
-        assert_eq!(default_icon(&t).as_deref(), Some(r"C:\Mine\zip.ico,0"));
-        // Nor is anything pointed at a glint.exe that may soon be gone.
+        // Nor is anything written from a glint.exe that may soon be gone.
         let temp = std::env::temp_dir().to_string_lossy().trim_end_matches('\\').to_string();
         let t2 = TestRoot::new("zipicon-temp");
         open_with_glint(&t2, ".zip", r"Applications\glint.exe");
-        assert_eq!(sync_archive_icon(&t2.1, &format!(r"{temp}\Temp1_glint.zip\glint.exe"), ZipIcon::Label), Ok(ArchiveIcon { types: vec![".zip"], icon: None }));
+        assert_eq!(sync_archive_icon(&t2.1, &format!(r"{temp}\Temp1_glint.zip\glint.exe")), Ok(false));
         assert!(default_icon(&t2).is_none());
     }
 
@@ -901,8 +878,6 @@ mod tests {
         // Only the newer place, as on Windows 11 build 26200: 7z files open in Glint.
         open_with_latest(&t, ".7z", r"Applications\Glint.exe");
         assert_eq!(archives_in_glint(p, EXE), [".7z"]);
-        assert_eq!(sync_archive_icon(p, EXE, ZipIcon::Label), shows(&[".7z"], 3));
-        assert_eq!(default_icon(&t).as_deref(), Some(r"C:\Tools\Glint\glint.exe,-3"));
         // Both places: the newer one wins, whichever way round.
         open_with_glint(&t, ".zip", r"Applications\glint.exe");
         open_with_latest(&t, ".zip", "WinRAR.ZIP");
@@ -910,7 +885,6 @@ mod tests {
         open_with_glint(&t, ".zip", "CompressedFolder");
         open_with_latest(&t, ".zip", r"Applications\glint.exe");
         assert_eq!(archives_in_glint(p, EXE), [".zip", ".7z"]);
-        assert_eq!(sync_archive_icon(p, EXE, ZipIcon::Folder), shows(&[".zip", ".7z"], 4));
     }
 
     #[test]
@@ -936,24 +910,6 @@ mod tests {
     }
 
     #[test]
-    fn switching_the_zip_icon_back_and_forth_always_ends_on_the_last_pick() {
-        let t = TestRoot::new("zipicon-switch");
-        let p = &t.1;
-        open_with_latest(&t, ".zip", r"Applications\glint.exe");
-        let picks = [(ZipIcon::Label, 2), (ZipIcon::Folder, 4), (ZipIcon::Page, 5), (ZipIcon::Glint, 1), (ZipIcon::Folder, 4), (ZipIcon::Label, 2), (ZipIcon::Label, 2), (ZipIcon::Glint, 1), (ZipIcon::Glint, 1), (ZipIcon::Page, 5)];
-        for (icon, id) in picks {
-            assert_eq!(sync_archive_icon(p, EXE, icon), shows(&[".zip"], id), "{icon:?}");
-            match id {
-                1 => assert!(t.key(r"Classes\Applications\glint.exe").is_none(), "Glint's own icon needs no key"),
-                _ => assert_eq!(default_icon(&t), Some(format!(r"{EXE},-{id}"))),
-            }
-        }
-        // The last pick stays through a restart (nothing more is written for it).
-        assert_eq!(sync_archive_icon(p, EXE, ZipIcon::Page), shows(&[".zip"], 5));
-        assert_eq!(default_icon(&t).as_deref(), Some(r"C:\Tools\Glint\glint.exe,-5"));
-    }
-
-    #[test]
     fn an_empty_user_choice_latest_falls_back_to_the_older_pick() {
         let t = TestRoot::new("zipicon-emptylatest");
         let p = &t.1;
@@ -961,14 +917,15 @@ mod tests {
         open_with_latest(&t, ".zip", "");
         assert_eq!(archives_in_glint(p, EXE), [".zip"], "an empty newer pick says nothing");
         // Another app owns zip in the newer place only after Glint set its icon: the icon goes.
-        sync_archive_icon(p, EXE, ZipIcon::Folder).unwrap();
+        sync_archive_icon(p, EXE).unwrap();
         assert!(default_icon(&t).is_some());
         open_with_latest(&t, ".zip", "7-Zip.zip");
-        assert_eq!(sync_archive_icon(p, EXE, ZipIcon::Folder), Ok(ArchiveIcon::default()));
+        assert_eq!(sync_archive_icon(p, EXE), Ok(true));
         assert!(default_icon(&t).is_none());
         // Then Glint gets it back: the icon is made again.
         open_with_latest(&t, ".zip", r"Applications\GLINT.EXE");
-        assert_eq!(sync_archive_icon(p, EXE, ZipIcon::Folder), shows(&[".zip"], 4));
+        assert_eq!(sync_archive_icon(p, EXE), Ok(true));
+        assert!(default_icon(&t).is_some());
     }
 
     #[test]
@@ -979,35 +936,17 @@ mod tests {
         open_with_glint(&t, ".zip", r"Applications\glint.exe");
         let beta = r"C:\Tools\glint-beta.exe";
         assert!(archives_in_glint(p, beta).is_empty());
-        assert_eq!(sync_archive_icon(p, beta, ZipIcon::Folder), Ok(ArchiveIcon::default()));
+        assert_eq!(sync_archive_icon(p, beta), Ok(false));
         assert!(t.key(r"Classes\Applications").is_none());
         // A name with spaces and accents gets a key of its own.
         let odd = r"C:\Program Files\Glint \u00e9\glint (2).exe";
         open_with_glint(&t, ".7z", r"Applications\glint (2).exe");
-        assert_eq!(sync_archive_icon(p, odd, ZipIcon::Page), shows(&[".7z"], 5));
-        assert_eq!(t.key(r"Classes\Applications\glint (2).exe\DefaultIcon").and_then(|k| k.string("")), Some(format!("{odd},-5")));
+        assert_eq!(sync_archive_icon(p, odd), Ok(true));
+        assert_eq!(t.key(r"Classes\Applications\glint (2).exe\DefaultIcon").and_then(|k| k.string("")), Some(windows_zip_icon()));
         // No file name at all: nothing happens.
         for none in ["", r"C:\", r"\"] {
-            assert!(sync_archive_icon(p, none, ZipIcon::Label).is_ok(), "{none:?}");
+            assert!(sync_archive_icon(p, none).is_ok(), "{none:?}");
         }
         assert!(t.key(r"Classes\Applications\glint.exe").is_none());
-    }
-
-    #[test]
-    fn a_moved_exe_gets_its_zip_icon_pointed_at_the_new_place() {
-        let t = TestRoot::new("zipicon-moved");
-        let p = &t.1;
-        open_with_glint(&t, ".zip", r"Applications\glint.exe");
-        sync_archive_icon(p, r"C:\Old place\glint.exe", ZipIcon::Label).unwrap();
-        assert_eq!(default_icon(&t).as_deref(), Some(r"C:\Old place\glint.exe,-2"));
-        // Glint starts from the new place and syncs: the same icon, now from there.
-        assert_eq!(sync_archive_icon(p, EXE, ZipIcon::Label), shows(&[".zip"], 2));
-        assert_eq!(default_icon(&t).as_deref(), Some(r"C:\Tools\Glint\glint.exe,-2"));
-        // Once more changes nothing.
-        assert_eq!(sync_archive_icon(p, EXE, ZipIcon::Label), shows(&[".zip"], 2));
-        // Run from a temporary folder (a zip opened in place): the good path is left in the registry.
-        let temp = std::env::temp_dir().to_string_lossy().trim_end_matches('\\').to_string();
-        assert_eq!(sync_archive_icon(p, &format!(r"{temp}\Temp1_x.zip\glint.exe"), ZipIcon::Page), Ok(ArchiveIcon { types: vec![".zip"], icon: None }));
-        assert_eq!(default_icon(&t).as_deref(), Some(r"C:\Tools\Glint\glint.exe,-2"));
     }
 }

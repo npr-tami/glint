@@ -4820,7 +4820,7 @@ impl SkinWindow {
                 if self.fonts.is_empty() {
                     self.fonts = crate::render::system_fonts();
                 }
-                menu(self.fonts.iter().enumerate().map(|(n, f)| MenuItem::new(n as u32 + 1, f).checked(f.eq_ignore_ascii_case(&t.font))).collect())
+                menu(self.fonts.iter().enumerate().map(|(n, f)| MenuItem::new(n as u32 + 1, f).font(f).checked(f.eq_ignore_ascii_case(&t.font))).collect())
             }
             (Ctl::SidebarRow, _) => {
                 self.menu_for = Some(ctl);

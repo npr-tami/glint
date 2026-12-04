@@ -965,14 +965,14 @@ mod tests {
         assert_eq!(found.action, Action::Run(Command::OpenSetting(2, "Hidden files".into())));
         // Any setting on any page, once each; the shortcut list isn't one.
         let settings: Vec<&Item> = all.iter().filter(|i| matches!(i.action, Action::Run(Command::OpenSetting(..)))).collect();
-        for t in ["Setting: Skin", "Setting: ZIP icon style", "Setting: On startup, open", "Setting: Check for updates automatically"] {
+        for t in ["Setting: Skin", "Setting: Light/dark mode", "Setting: On startup, open", "Setting: Check for updates automatically"] {
             assert_eq!(settings.iter().filter(|i| i.name == t).count(), 1, "{t}");
         }
         // (A setting may name a key, like "Ctrl+scroll wheel changes view"; a shortcut row is just its keys.)
         for t in ["Setting: Ctrl+Q", "Setting: Ctrl+Shift+U", "Setting: F2"] {
             assert!(!settings.iter().any(|i| i.name == t), "no shortcuts: {t}");
         }
-        assert!(rows_for(&all, "setting zip").iter().any(|r| r.name == "Setting: ZIP icon style"));
+        assert!(rows_for(&all, "setting light").iter().any(|r| r.name == "Setting: Light/dark mode"));
     }
 
     /// Saving the tabs as a set, and each saved set (to open or remove), are found by "tab set",
@@ -1004,7 +1004,7 @@ mod tests {
         assert_eq!(rows_for(&all, "remove work")[0].action, Action::Run(Command::DeleteTabSet(0)));
         // Settings still come first for what starts their name.
         assert_eq!(rows_for(&all, "settings")[0].name, "Settings");
-        assert_eq!(rows_for(&all, "setting zip")[0].name, "Setting: ZIP icon style");
+        assert_eq!(rows_for(&all, "setting light")[0].name, "Setting: Light/dark mode");
         // The guide tells how to find them.
         assert!(guide(&all).iter().any(|r| r.name == "Tab sets" && r.group == Group::Tabs && r.action == Action::Fill("tab set ")));
         assert!(guide(&all).iter().any(|r| r.action == Action::Run(Command::SaveTabSet)));

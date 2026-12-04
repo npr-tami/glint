@@ -541,7 +541,7 @@ impl Service {
         }
     }
 
-    /// Zip and 7z files that open in Glint show another icon now (icons.rs `set_archive_icon`):
+    /// Zip and 7z files that open in Glint show another icon now (icons.rs `archive_icons_changed`):
     /// their pictures go, so they're made again.
     fn follow_archive_icon(&mut self) {
         let changes = crate::icons::archive_changes();
@@ -668,10 +668,6 @@ fn make(path: &str, px: u32, wic: Option<&IWICImagingFactory>) -> (Option<Arc<Pi
         }
     }
     let icon_px = px.min(MAX_ICON);
-    // Zip and 7z files that open in Glint: the icon Glint gave them, from glint.exe itself (icons.rs).
-    if let Some(pic) = crate::icons::archive_icon(&ext).and_then(|id| wic.and_then(|w| own_icon_pixels(w, id, icon_px))) {
-        return (Picture::new(pic.width, pic.height, pic.pixels, true), "Glint's zip icon");
-    }
     if let Some(pic) = item.as_ref().and_then(|f| shell_image(f, icon_px, SIIGBF_ICONONLY, wic)) {
         return (Picture::new(pic.width, pic.height, pic.pixels, true), "Windows' icon");
     }
@@ -1037,17 +1033,6 @@ fn trim_small(p: Pixels) -> Pixels {
         pixels.extend_from_slice(&p.pixels[start..start + (side * 4) as usize]);
     }
     Pixels { width: side, height: side, pixels }
-}
-
-/// One of glint.exe's own icons (its number in res/glint.rc) at `px` pixels.
-fn own_icon_pixels(wic: &IWICImagingFactory, id: u32, px: u32) -> Option<Pixels> {
-    let icon = crate::icons::own_icon(id, px as i32)?;
-    let pixels = icon_pixels(wic, icon);
-    // SAFETY: we own the icon.
-    unsafe {
-        let _ = DestroyIcon(icon);
-    }
-    pixels
 }
 
 /// An icon as premultiplied BGRA pixels.

@@ -1924,9 +1924,9 @@ impl Window {
             match r {
                 Request::Open(open) => {
                     // A zip or 7z file opened from outside may have just been set to open in Glint
-                    // ("Open with > Always"): its icon follows "Zip icon" from now on.
+                    // ("Open with > Always"): it gets Windows' own zip icon.
                     if open.as_ref().is_some_and(|t| crate::archive::is_archive_name(&t.folder)) {
-                        life::sync_zip_icon(self.app.settings.zip_icon);
+                        life::sync_zip_icon();
                     }
                     if !came_back && (self.app.in_background() || !self.ever_shown) {
                         self.come_back(open);

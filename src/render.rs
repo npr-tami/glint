@@ -77,6 +77,9 @@ const FONT_FAMILIES: &[&str] = &[
 /// when the new one is full, the old one is dropped and the new one becomes the old one. Texts
 /// still on screen get carried over to the new one as they're drawn, so nothing stutters.
 const MAX_CACHED_TEXTS: usize = 768;
+/// Texts in fonts of their own kept laid out (`text_in_font`): a little more than a list's screen,
+/// so the fonts scrolled past are let go.
+const MAX_FONT_LAYOUTS: usize = 48;
 
 /// What a laid-out text depends on: the words, the style (apart from colour) and the box size.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -260,6 +263,9 @@ pub struct Renderer {
     font_generation: u32,
     /// Monospaced text (the Space preview's text files), see `mono_text`.
     mono: Mono,
+    /// Texts laid out in a font of their own (`text_in_font`), by (font, text, width, height in
+    /// quarter DIPs, weight). Kept small: each holds its font open.
+    font_layouts: HashMap<(String, String, i32, i32, u16), IDWriteTextLayout>,
     /// 7's see-through glass at the window's top (`ask_glass`).
     glass: Glass,
 }
@@ -342,6 +348,7 @@ impl Renderer {
             font_asked: (String::new(), 1.0),
             font_generation: 0,
             mono: Mono::default(),
+            font_layouts: HashMap::new(),
             glass: Glass::default(),
         })
     }
@@ -786,12 +793,19 @@ impl Renderer {
             (Some(t), true) => t.clone(),
             _ => self.family.clone(),
         };
+        let format = self.make_format(&family, style)?;
+        self.formats.insert(key, format.clone());
+        Some(format)
+    }
+
+    /// A text format in `family` for `style`: one line, centred up and down, cut with "…".
+    fn make_format(&self, family: &HSTRING, style: &TextStyle) -> Option<IDWriteTextFormat> {
         // SAFETY: plain DirectWrite calls; the family string and locale outlive them.
         let format = unsafe {
             let f = self
                 .dwrite
                 .CreateTextFormat(
-                    &family,
+                    family,
                     None::<&IDWriteFontCollection>,
                     DWRITE_FONT_WEIGHT(style.weight as i32),
                     DWRITE_FONT_STYLE_NORMAL,
@@ -814,7 +828,6 @@ impl Renderer {
             }
             f
         };
-        self.formats.insert(key, format.clone());
         Some(format)
     }
 
@@ -829,6 +842,34 @@ impl Renderer {
             return;
         }
         let Some(layout) = self.layout(text, r.w, r.h, style, false) else { return };
+        if let Some(t) = self.paint_with(style.color) {
+            // SAFETY: the layout and brush live across the call.
+            unsafe { t.rt.DrawTextLayout(vec2(Point::new(r.x, r.y)), &layout, &t.brush, D2D1_DRAW_TEXT_OPTIONS_CLIP) };
+        }
+    }
+
+    /// One line of text like `text`, but in the font `family` (a font's name shown in itself).
+    /// Fonts that aren't installed, or lack a letter, fall back as DirectWrite does.
+    pub fn text_in_font(&mut self, text: &str, family: &str, r: Rect, style: &TextStyle) {
+        if text.is_empty() || r.w <= 0.0 || !self.in_frame {
+            return;
+        }
+        let key = (family.to_string(), text.to_string(), (r.w * 4.0).round() as i32, (r.h * 4.0).round() as i32, style.weight);
+        let layout = match self.font_layouts.get(&key) {
+            Some(l) => l.clone(),
+            None => {
+                let Some(format) = self.make_format(&HSTRING::from(family), style) else { return };
+                self.wide.clear();
+                self.wide.extend(text.encode_utf16());
+                // SAFETY: the UTF-16 buffer and the format live across the call.
+                let Ok(layout) = (unsafe { self.dwrite.CreateTextLayout(&self.wide, &format, r.w, r.h) }) else { return };
+                if self.font_layouts.len() >= MAX_FONT_LAYOUTS {
+                    self.font_layouts.clear();
+                }
+                self.font_layouts.insert(key, layout.clone());
+                layout
+            }
+        };
         if let Some(t) = self.paint_with(style.color) {
             // SAFETY: the layout and brush live across the call.
             unsafe { t.rt.DrawTextLayout(vec2(Point::new(r.x, r.y)), &layout, &t.brush, D2D1_DRAW_TEXT_OPTIONS_CLIP) };

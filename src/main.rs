@@ -239,7 +239,6 @@ fn main() {
         log::error(&problem);
     }
     let tray_icon = loaded.tray_icon;
-    let zip_icon = loaded.zip_icon;
     let win_e_after_quit = loaded.win_e_after_quit;
     let dark = dark.unwrap_or_else(|| settings::dark_for(loaded.theme));
     // Just updated (update.rs): the same tabs as before, whatever "When Glint starts, open" says.
@@ -291,7 +290,7 @@ fn main() {
     if main {
         // From now on other glint.exe's, the tray icon and Win+E reach this window (life.rs).
         life::open_door(hwnd);
-        life::main_started(zip_icon, win_e_after_quit);
+        life::main_started(win_e_after_quit);
         if hidden {
             life::entered_background(tray_icon);
         }

@@ -441,13 +441,16 @@ pub struct MenuItem {
     pub submenu: Vec<MenuItem>,
     /// A round dot of this colour beside the text (Tag ›'s colours), where Windows draws the menu.
     pub dot: Option<Color>,
-    /// A little picture beside the text (Settings' Logo and Zip icon lists), where Windows draws
+    /// A little picture beside the text (Settings' Logo list), where Windows draws
     /// the menu.
     pub picture: Option<MenuPicture>,
     /// In bold (the menu's default item): the skin in use in Settings' skin list.
     pub bold: bool,
     /// A slider instead of a choice (VIEW's Size), in menus Glint draws itself (droplist.rs).
     pub slider: Option<MenuSlider>,
+    /// Drawn in this font instead of the skin's (the Skins window's font list shows each font in
+    /// itself), in menus Glint draws itself (droplist.rs).
+    pub font: Option<String>,
 }
 
 /// A slider row in a menu: dragging it (or the wheel, or Left and Right over it) changes the value
@@ -486,8 +489,6 @@ pub const WM_APP_MENU_SLIDER: u32 = windows::Win32::UI::WindowsAndMessaging::WM_
 /// A little picture beside a menu item's words; popup.rs makes it at the menu's DPI.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum MenuPicture {
-    /// One of glint.exe's icons, by its number in res/glint.rc.
-    Icon(u16),
     /// The chrome wordmark (logo.rs): "glint", or GLiNT with `caps`, for a dark or a light menu.
     Wordmark { caps: bool, dark: bool },
     /// The slanted box logo, in this colour.
@@ -518,6 +519,11 @@ impl MenuItem {
     }
     pub fn picture(mut self, picture: MenuPicture) -> MenuItem {
         self.picture = Some(picture);
+        self
+    }
+    /// Its words drawn in the font `family`.
+    pub fn font(mut self, family: &str) -> MenuItem {
+        self.font = Some(family.to_string());
         self
     }
     pub fn separator() -> MenuItem {

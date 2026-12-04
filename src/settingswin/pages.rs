@@ -82,7 +82,6 @@ pub const LIVE: &[&str] = &[
     // Appearance
     "Skin",
     "Theme",
-    "ZipIcon",
     "@SkinEditor",
     "SkinsWindow",
     "Size",
@@ -238,15 +237,6 @@ pub fn after_change(key: &str, before: &Settings, app: &mut AppState) -> Option<
         // Every title bar follows (the style rides on the theme).
         "Logo" => {
             app.apply_skin();
-            None
-        }
-        // Windows is told (registry.rs). Until zip or 7z files open in Glint there's nothing to see.
-        "ZipIcon" => {
-            match life::apply_zip_icon(app.settings.zip_icon) {
-                Ok(true) => {}
-                Ok(false) => app.say("The icon shows once zip and 7z files open in Glint."),
-                Err(e) => app.say(e),
-            }
             None
         }
         "ShowHidden" => {
@@ -669,7 +659,6 @@ fn look(f: &Facts) -> Vec<Item> {
         Item::Card(vec![
             Row::new("Skin", "", None, Ctl::Choice("Skin", skin_choices(f))).long(),
             choice("Theme", "Light/dark mode", None, &[(S("system"), "System"), (S("light"), "Light"), (S("dark"), "Dark")]).radios(),
-            choice("ZipIcon", "ZIP icon style", None, &[(S("label"), "Red label"), (S("folder"), "Folder"), (S("page"), "Page"), (S("glint"), "Glint icon")]).long().more(),
             Row::new("@SkinEditor", "Skins", None, Ctl::Button("EDIT SKINS\u{2026}".into(), Act::SkinEditor)),
             choice("SkinsWindow", "Skin editor layout", None, &[(S("compact"), "Compact"), (S("slim"), "Slim"), (S("wide"), "Wide")]).long(),
         ]),

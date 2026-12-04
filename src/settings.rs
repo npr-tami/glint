@@ -982,22 +982,6 @@ pub enum LogoStyle {
     None,
 }
 
-/// The icon zip and 7z files show while they open in Glint ("ZipIcon", registry.rs): label | folder |
-/// page | glint.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ZipIcon {
-    /// A white page with a red label saying ZIP (or 7Z).
-    #[default]
-    Label,
-    /// A chrome folder with a zipper.
-    Folder,
-    /// A chrome page with a zipper.
-    Page,
-    /// Glint's own icon, the chrome star (what Windows shows for them without one of the others).
-    Glint,
-}
-
 /// The sidebar group Glint Minimal's icon rail shows: quick | pinned | pc.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -1328,8 +1312,6 @@ pub struct Settings {
     pub rail_group: RailGroup,
     /// "Logo": box | chrome | caps | none.
     pub logo: LogoStyle,
-    /// "ZipIcon": what zip and 7z files that open in Glint look like in Windows.
-    pub zip_icon: ZipIcon,
     /// Where the floating Settings window was left (screen pixels: x, y, width, height). (Before
     /// 1.0.23: SettingsSize and SettingsBounds, for the old ways it opened; they're not read now.)
     pub settings_place: Option<[i32; 4]>,
@@ -1439,7 +1421,6 @@ impl Default for Settings {
             theme_guide_hidden: false,
             rail_group: RailGroup::Quick,
             logo: LogoStyle::Box,
-            zip_icon: ZipIcon::Label,
             settings_place: None,
             details_width: 0.0,
             preview_width: 0.0,
@@ -1518,8 +1499,6 @@ const CHOICES: &[&str] = &[
     "StartWithWindows",
     // The title bars (logo.rs).
     "Logo",
-    // Zip and 7z files' icon in Windows (registry.rs).
-    "ZipIcon",
     // Updates (update.rs).
     "CheckForUpdates",
     "UpdateAutomatically",
@@ -2234,6 +2213,11 @@ mod tests {
                 assert_eq!(s.startup, Startup::Home);
             }
             other => panic!("{other:?}"),
+        }
+        // "ZipIcon" (the zip icon choice, gone since 26.12) in an older file: read as before.
+        for old in ["label", "folder", "page", "glint", "red"] {
+            let Parsed::Good(s) = parse(&format!("{{\"ZipIcon\": \"{old}\", \"ShowHidden\": true}}")) else { panic!("{old}") };
+            assert!(s.show_hidden);
         }
     }
 

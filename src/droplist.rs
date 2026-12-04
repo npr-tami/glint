@@ -336,7 +336,12 @@ impl Open {
             };
             let style = TextStyle::new(color);
             let style = if it.disabled || it.bold { style.semibold() } else { style };
-            r.text(&words, Rect::new(x, y, (w - x - PAD).max(0.0), rh), &style);
+            // A font's name in that font (only the rows that show are drawn, so only their fonts
+            // are loaded).
+            match &it.font {
+                Some(family) => r.text_in_font(&words, family, Rect::new(x, y, (w - x - PAD).max(0.0), rh), &style),
+                None => r.text(&words, Rect::new(x, y, (w - x - PAD).max(0.0), rh), &style),
+            }
             if let Some(keys) = keys {
                 let keys_color = if lit { look.on_pick } else { look.muted };
                 r.text(&keys, Rect::new(x, y, (w - x - PAD - 4.0).max(0.0), rh), &TextStyle::new(keys_color).align(crate::render::Align::Right));

@@ -15,11 +15,10 @@ use std::cell::Cell;
 use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::{CreateDIBSection, DeleteObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HGDIOBJ};
-use windows::Win32::Graphics::Imaging::{GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, WICBitmapInterpolationModeHighQualityCubic, WICBitmapPaletteTypeCustom};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::Graphics::Imaging::{GUID_WICPixelFormat32bppPBGRA, WICBitmapInterpolationModeHighQualityCubic};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyIcon, DestroyMenu, LoadImageW, HICON, IMAGE_ICON, LR_DEFAULTCOLOR, GetMenuItemCount, GetMenuItemInfoW, InsertMenuItemW, RemoveMenu, SetMenuDefaultItem,
+    AppendMenuW, CreatePopupMenu, DestroyMenu, GetMenuItemCount, GetMenuItemInfoW, InsertMenuItemW, RemoveMenu, SetMenuDefaultItem,
     SetMenuItemInfoW, TrackPopupMenuEx, HMENU, MENUITEMINFOW, MENU_ITEM_STATE, MENU_ITEM_TYPE, MFS_DEFAULT, MFT_OWNERDRAW, MF_BYPOSITION,
     MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MIIM_BITMAP, MIIM_CHECKMARKS, MIIM_DATA, MIIM_FTYPE, MIIM_ID, MIIM_STATE,
     MIIM_STRING, MIIM_SUBMENU, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTALIGN, TPM_RIGHTBUTTON, TPM_TOPALIGN, WM_INITMENUPOPUP,
@@ -154,11 +153,10 @@ struct Art {
     pixels: Vec<u32>,
 }
 
-/// The pixels of `picture` at `scale`: an icon 16 DIPs square, the logos 16 DIPs high.
+/// The pixels of `picture` at `scale`: the logos 16 DIPs high.
 fn picture_art(picture: MenuPicture, scale: f32) -> Option<Art> {
     let high = (16.0 * scale).round().max(1.0) as usize;
     match picture {
-        MenuPicture::Icon(number) => icon_art(number, high),
         MenuPicture::Wordmark { caps, dark } => {
             let source = crate::logo::pixels(dark, caps, crate::logo::pick(scale))?;
             // The wordmark fills a 40-DIP title bar; here it is as high as the icon beside its words.
@@ -175,30 +173,6 @@ fn picture_art(picture: MenuPicture, scale: f32) -> Option<Art> {
 pub fn picture_bytes(picture: MenuPicture, scale: f32) -> Option<(u32, u32, Vec<u8>)> {
     let art = picture_art(picture, scale)?;
     Some((art.width as u32, art.height as u32, art.pixels.iter().flat_map(|p| p.to_le_bytes()).collect()))
-}
-
-/// glint.exe's icon `number` (res/glint.rc), `side` pixels square.
-fn icon_art(number: u16, side: usize) -> Option<Art> {
-    let wic = crate::thumbs::wic_factory()?;
-    // SAFETY: the icon is loaded from this exe and destroyed here; WIC's objects are owned
-    // wrappers; the buffer holds exactly `side` rows of `side * 4` bytes.
-    unsafe {
-        let module = GetModuleHandleW(None).ok()?;
-        let handle = LoadImageW(Some(module.into()), PCWSTR(number as usize as *const u16), IMAGE_ICON, side as i32, side as i32, LR_DEFAULTCOLOR).ok()?;
-        let icon = HICON(handle.0);
-        let pixels = (|| {
-            let from = wic.CreateBitmapFromHICON(icon).ok()?;
-            let (mut w, mut h) = (0u32, 0u32);
-            from.GetSize(&mut w, &mut h).ok()?;
-            let conv = wic.CreateFormatConverter().ok()?;
-            conv.Initialize(&from, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom).ok()?;
-            let mut buf = vec![0u8; w as usize * h as usize * 4];
-            conv.CopyPixels(std::ptr::null(), w * 4, &mut buf).ok()?;
-            Some(Art { width: w as usize, height: h as usize, pixels: words(&buf) })
-        })();
-        let _ = DestroyIcon(icon);
-        pixels.filter(|a| a.width > 0 && a.height > 0)
-    }
 }
 
 /// `source` shrunk smoothly to `width` x `height`.
@@ -510,7 +484,7 @@ mod tests {
             assert_eq!(b.pixels[(b.height / 2) * b.width + 2] >> 24, 255);
             assert_eq!(b.pixels[0] >> 24, 0);
             assert_eq!(b.pixels[(b.height - 1) * b.width + b.width - 1] >> 24, 0);
-            for p in [MenuPicture::Icon(1), MenuPicture::Icon(2), MenuPicture::Icon(9999), MenuPicture::Wordmark { caps: true, dark: false }] {
+            for p in [MenuPicture::Wordmark { caps: true, dark: false }] {
                 if let Some(a) = picture_art(p, scale) {
                     assert_eq!(a.pixels.len(), a.width * a.height);
                 }

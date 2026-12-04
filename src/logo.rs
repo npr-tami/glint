@@ -460,13 +460,6 @@ mod tests {
         }
         assert!(serde_json::from_str::<LogoStyle>("\"GLINT\"").is_err());
         assert!(serde_json::from_str::<LogoStyle>("\"\"").is_err());
-        // The zip icon choices the same way.
-        use crate::settings::ZipIcon;
-        for (icon, word) in [(ZipIcon::Label, "label"), (ZipIcon::Folder, "folder"), (ZipIcon::Page, "page"), (ZipIcon::Glint, "glint")] {
-            assert_eq!(serde_json::to_string(&icon).unwrap(), format!("\"{word}\""));
-            assert_eq!(serde_json::from_str::<ZipIcon>(&format!("\"{word}\"")).unwrap(), icon);
-        }
-        assert!(serde_json::from_str::<ZipIcon>("\"red\"").is_err());
         // Each choice has a width, and only none has none.
         let mut theme = crate::theme::Theme::dark();
         for style in [LogoStyle::Box, LogoStyle::Chrome, LogoStyle::Caps] {
